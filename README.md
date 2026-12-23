@@ -10,6 +10,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Jawkx/cocaine/releases/latest/download/Cocaine.dmg"><b>Download for Mac</b></a><br>
+  <sub>Apple silicon, macOS 15 or later. Free and open source.</sub>
+</p>
+
+<p align="center">
   <img src="assets/menu-on-dark.png" width="280" alt="The menu while Cocaine is on, turning off in one hour">
   &nbsp;&nbsp;
   <img src="assets/menu-off-light.png" width="280" alt="The menu while Cocaine is off">
@@ -39,25 +44,22 @@ It lives in your menu bar and shows what your Mac will do.
 
 ## Install
 
-You need a Mac with Apple silicon, macOS 15 or later, and Apple's Command Line Tools
-(`xcode-select --install`). There is no download yet, so you build it yourself.
+1. **[Download Cocaine.dmg](https://github.com/Jawkx/cocaine/releases/latest/download/Cocaine.dmg)**, open
+   it and drag Cocaine to Applications.
+2. Open Cocaine. macOS blocks it the first time, because it isn't signed with a paid Apple developer
+   certificate.
+3. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+4. Click the baggie in your menu bar. The first time, it asks for your password.
 
-**1. Install [Blood](https://blood-lang.org)**, the language Cocaine is written in:
-
-```sh
-curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.19
-```
-
-**2. Install Cocaine:**
+Or install it from Terminal, which skips steps 2 and 3:
 
 ```sh
-git clone https://github.com/Jawkx/cocaine.git
-cd cocaine
-./install.sh
+curl -fsSL https://github.com/Jawkx/cocaine/releases/latest/download/Cocaine.zip -o /tmp/Cocaine.zip
+ditto -xk /tmp/Cocaine.zip /Applications
+open /Applications/Cocaine.app
 ```
 
-It asks for your password once, then the baggie appears in your menu bar.
+Older versions and checksums are on the [releases page](https://github.com/Jawkx/cocaine/releases).
 
 > [!WARNING]
 > A closed Mac under load gets hot. Don't put it in a bag while Cocaine is on.
@@ -76,14 +78,29 @@ Lid-close sleep is a protected setting. Your password adds a rule that lets Coca
 commands without asking again: `pmset -a disablesleep 0` and `pmset -a disablesleep 1`.
 
 **How do I uninstall it?**
-Run `./uninstall.sh`. It restores normal sleep, then removes the app and the rule.
+Run this in Terminal. It restores normal sleep, then removes the app and the rule:
 
-## Development
+```sh
+/Applications/Cocaine.app/Contents/Resources/uninstall.sh
+```
+
+## Build it yourself
+
+You need Apple's Command Line Tools (`xcode-select --install`) and [Blood](https://blood-lang.org), the
+language Cocaine is written in:
+
+```sh
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+sh install.sh --version 0.0.19
+```
+
+Then clone this repo and run `./install.sh`. For anything else:
 
 ```sh
 blood test            # never touches your sleep settings
 ./build.sh            # builds build/Cocaine.app
 ./build.sh --render   # redraws assets/ first; opens the menu briefly
+./package.sh          # packs the .dmg and .zip for a release
 ```
 
 Start with `app.blood` for behaviour, `menu.blood` for the menu, `baggie.blood` for the bag and
