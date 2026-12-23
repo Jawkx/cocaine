@@ -1,0 +1,78 @@
+namespace cocaine
+
+const PMSET_ON: str = "System-wide power settings:\n SleepDisabled\t\t1\nCurrently in use:\n standby              1\n"
+const PMSET_OFF: str = "System-wide power settings:\n SleepDisabled\t\t0\nCurrently in use:\n standby              1\n"
+const BATT_DRAINING: str = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=2490467)\t51%; discharging; 5:04 remaining present: true\n"
+const BATT_AC: str = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=2490467)\t80%; charging; 1:04 remaining present: true\n"
+
+priv fn draining(percent: i64) -> Battery { Battery { on_battery: true, discharging: true, percent } }
+
+test "SleepDisabled is read from its own line" {
+    assert parse_sleep_disabled(PMSET_ON)
+    assert !parse_sleep_disabled(PMSET_OFF)
+    assert !parse_sleep_disabled("Currently in use:\n standby 1\n")
+    assert !parse_sleep_disabled("")
+}
+
+test "battery status is read from pmset" {
+    assert parse_battery(BATT_DRAINING) == draining(51)
+    assert parse_battery(BATT_AC) == Battery { on_battery: false, discharging: false, percent: 80 }
+    assert parse_battery("") == Battery { on_battery: false, discharging: false, percent: 100 }
+}
+
+test "only a refused sudo counts as a missing grant" {
+    assert classify_toggle(0, "") == .Done
+    assert classify_toggle(1, "sudo: a password is required\n") == .GrantMissing
+    assert classify_toggle(1, "Sorry, user x is NOT ALLOWED to execute") == .GrantMissing
+    assert classify_toggle(1, "user x may not run sudo") == .GrantMissing
+    assert classify_toggle(1, "pmset: something else") == .Failed
+    assert classify_toggle(-1, "") == .Failed
+}
+
+test "the bag is empty when off, full when on, and dotted when draining" {
+    let ac = Battery { on_battery: false, discharging: false, percent: 80 }
+    assert glyph_for(false, draining(50)) == .Off
+    assert glyph_for(true, ac) == .On
+    assert glyph_for(true, draining(50)) == .Armed
+}
+
+test "the battery floor beats a deliberate turn-on, Low Power Mode does not" {
+    let ac = Battery { on_battery: false, discharging: false, percent: 3 }
+    assert safety_net(ac, 15, true, false) == .Hold
+    assert safety_net(draining(15), 15, false, true) == .BatteryFloor
+    assert safety_net(draining(16), 15, false, false) == .Hold
+    assert safety_net(draining(16), 15, true, false) == .LowPowerMode
+    assert safety_net(draining(16), 15, true, true) == .Hold
+}
+
+test "the floor stays between 5 and 50" {
+    assert clamp_floor(0) == 5 && clamp_floor(20) == 20 && clamp_floor(99) == 50
+}
+
+test "a right-click or Control-click opens the menu, a plain click does not" {
+    assert wants_menu(4, 0)
+    assert wants_menu(2, 0x40000) && wants_menu(2, 0x60100)
+    assert !wants_menu(2, 0) && !wants_menu(2, 0x20000) && !wants_menu(1, 0x40000)
+}
+
+test "the caption and tooltip say what the bag shows" {
+    assert caption_text(.Off, 15) == "Sleeps when the lid is closed"
+    assert caption_text(.On, 15) == "Stays awake with the lid closed"
+    assert caption_text(.Armed, 20) == "Awake on battery, off at 20%"
+    assert tooltip_text(.Off, 15).ends_with("
+Click to turn on. Right-click for options.")
+    assert tooltip_text(.Armed, 20).contains("at 20%")
+}
+
+test "countdown drops the hour once it is gone" {
+    assert countdown_text(7200) == "Turns off in 2:00:00"
+    assert countdown_text(3661) == "Turns off in 1:01:01"
+    assert countdown_text(3599) == "Turns off in 59:59"
+    assert countdown_text(9) == "Turns off in 0:09"
+    assert countdown_text(0) == "" && countdown_text(-4) == ""
+}
+
+test "the grant command survives AppleScript quoting" {
+    let got = grant_script("jo", "/Applications/My \"App\".app/grant.sh")
+    assert got == "do shell script \"COCAINE_USER='jo' /bin/bash '/Applications/My \\\"App\\\".app/grant.sh' --yes\" with administrator privileges"
+}

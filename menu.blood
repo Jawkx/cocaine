@@ -1,0 +1,153 @@
+/// The menu a right-click opens: a plain `NSMenu` in the style of the Wi-Fi and Sound ones, with
+/// system fonts and colours only. Two of its rows, the header and the battery floor, are views.
+///
+///     Cocaine                          [switch]
+///     Stays awake with the lid closed
+///     ─────────────
+///     Turn Off Automatically
+///     ✓ Never / After 1 Hour / After 2 Hours
+///       Turns off in 59:32                       only while a timer runs
+///       When battery is below             15%
+///       ━━━━○━━━━━━━━━━━━━━━
+///     ─────────────
+///     Open at Login
+///     Quit Cocaine                         ⌘Q
+namespace cocaine
+
+priv const ROW_WIDTH: f64 = 280.0
+/// The margin on either side of a custom row.
+priv const INSET: f64 = 14.0
+/// A label's frame reaches this far past its text on either side.
+priv const LABEL_BLEED: f64 = 2.0
+priv const HEADER_HEIGHT: f64 = 43.0
+priv const FLOOR_HEIGHT: f64 = 46.0
+priv const VALUE_WIDTH: f64 = 48.0
+priv const ALIGN_RIGHT: i64 = 2
+priv const TRUNCATE_TAIL: u64 = 4
+
+/// The parts of the menu the app reads or updates after it is built.
+@derive(Copy)
+pub struct Menu {
+    pub root: Obj
+    pub toggle: Obj
+    pub caption: Obj
+    pub never: Obj
+    pub one_hour: Obj
+    pub two_hours: Obj
+    pub countdown: Obj
+    pub floor_value: Obj
+    pub login: Obj
+}
+
+priv fn add_item(menu: Obj, title: str) -> Obj needs { Kit } {
+    let item = Kit.init(Kit.alloc(Kit.menu_item_class()))
+    Kit.set_title(item, ns(title))
+    Kit.add_item(menu, item)
+    item
+}
+
+priv fn add_action(menu: Obj, title: str, target: Obj, action: Sel) -> Obj needs { Kit } {
+    let item = add_item(menu, title)
+    Kit.set_target(item, target)
+    Kit.set_action(item, action)
+    item
+}
+
+/// An auto-off choice. Its tag is the number of minutes, 0 for never.
+priv fn add_choice(menu: Obj, title: str, target: Obj, minutes: i64) -> Obj needs { Kit } {
+    let item = add_action(menu, title, target, Kit.sel(c"autoOffChosen:"))
+    Kit.set_tag(item, minutes)
+    item
+}
+
+priv fn add_row(menu: Obj, height: f64) -> Obj needs { Kit } {
+    let view = Kit.init_frame(Kit.alloc(Kit.view_class()), rect(0.0, 0.0, ROW_WIDTH, height))
+    Kit.set_view(add_item(menu, ""), view)
+    view
+}
+
+priv fn add_label(row: Obj, words: str, font: Obj, color: Obj, move frame: objc.CgRect) -> Obj needs { Kit } {
+    let label = Kit.label(Kit.text_field_class(), ns(words))
+    Kit.set_font(label, font)
+    Kit.set_text_color(label, color)
+    Kit.set_line_break(label, TRUNCATE_TAIL)
+    Kit.set_frame(label, frame)
+    Kit.add_subview(row, label)
+    label
+}
+
+/// Name and status on the left, the switch on the right. Returns the switch and the status line.
+priv fn add_header(menu: Obj, target: Obj) -> (Obj, Obj) needs { Kit } {
+    let row = add_row(menu, HEADER_HEIGHT)
+    let toggle = Kit.init(Kit.alloc(Kit.switch_class()))
+    // The switch is wider on macOS 26 than before it, so ask.
+    let size = Kit.intrinsic_size(toggle)
+    let left = ROW_WIDTH - INSET - size.width
+    Kit.set_frame(toggle, rect(left, std.f64.ceil((HEADER_HEIGHT - size.height) / 2.0), size.width, size.height))
+    Kit.set_target(toggle, target)
+    Kit.set_action(toggle, Kit.sel(c"switchToggled:"))
+    Kit.set_accessibility_label(toggle, ns("Keep awake with the lid closed"))
+    Kit.add_subview(row, toggle)
+
+    let x = INSET - LABEL_BLEED
+    let width = left - 8.0 - x
+    let bold = Kit.font(Kit.font_class(), 13.0, WEIGHT_SEMIBOLD)
+    let small = Kit.font(Kit.font_class(), 11.0, WEIGHT_REGULAR)
+    let _ = add_label(row, APP_NAME, bold, Kit.label_color(Kit.color_class()), rect(x, 21.0, width, 16.0))
+    let caption = add_label(row, "", small, Kit.secondary_color(Kit.color_class()), rect(x, 6.0, width, 14.0))
+    (toggle, caption)
+}
+
+/// "When battery is below 15%" over its slider. Returns the percentage label.
+priv fn add_floor(menu: Obj, target: Obj, floor: i64) -> Obj needs { Kit } {
+    let row = add_row(menu, FLOOR_HEIGHT)
+    let x = INSET - LABEL_BLEED
+    let value_x = ROW_WIDTH - x - VALUE_WIDTH
+    let digits = Kit.digit_font(Kit.font_class(), 13.0, WEIGHT_REGULAR)
+    // Size 0 asks for the font of ordinary menu items.
+    let _ = add_label(row, "When battery is below", Kit.menu_font(Kit.font_class(), 0.0), Kit.label_color(Kit.color_class()), rect(x, 26.0, value_x - x, 16.0))
+    let value = add_label(row, "$floor%", digits, Kit.secondary_color(Kit.color_class()), rect(value_x, 26.0, VALUE_WIDTH, 16.0))
+    Kit.set_alignment(value, ALIGN_RIGHT)
+    let slider = Kit.slider(Kit.slider_class(), floor.to_f64(), FLOOR_MIN.to_f64(), FLOOR_MAX.to_f64(), target, Kit.sel(c"floorChanged:"))
+    Kit.set_continuous(slider, true)
+    Kit.set_accessibility_label(slider, ns("Turn off when battery is below"))
+    Kit.set_frame(slider, rect(INSET, 6.0, ROW_WIDTH - 2.0 * INSET, 16.0))
+    Kit.add_subview(row, slider)
+    value
+}
+
+/// Builds the menu, showing "off". `target` receives every action and is the menu's delegate.
+pub fn build_menu(target: Obj, floor: i64) -> Menu needs { Kit } {
+    let menu = Kit.init(Kit.alloc(Kit.menu_class()))
+    Kit.set_delegate(menu, target)
+    Kit.set_autoenables(menu, false)
+    let (toggle, caption) = add_header(menu, target)
+    Kit.add_item(menu, Kit.separator(Kit.menu_item_class()))
+
+    Kit.add_item(menu, Kit.section_header(Kit.menu_item_class(), ns("Turn Off Automatically")))
+    let never = add_choice(menu, "Never", target, 0)
+    let one_hour = add_choice(menu, "After 1 Hour", target, 60)
+    let two_hours = add_choice(menu, "After 2 Hours", target, 120)
+    let countdown = add_item(menu, "")
+    Kit.set_enabled(countdown, false)
+    Kit.set_hidden(countdown, true)
+    let floor_value = add_floor(menu, target, floor)
+    Kit.add_item(menu, Kit.separator(Kit.menu_item_class()))
+
+    let login = add_action(menu, "Open at Login", target, Kit.sel(c"loginToggled:"))
+    let quit = add_action(menu, "Quit $APP_NAME", target, Kit.sel(c"quitApp:"))
+    Kit.set_key_equivalent(quit, ns("q"))
+    let built = Menu { root: menu, toggle, caption, never, one_hour, two_hours, countdown, floor_value, login }
+    built.check_auto_off(0)
+    built
+}
+
+/// Puts the checkmark on the choice for `minutes`.
+pub fn Menu.check_auto_off(menu: Menu, minutes: i64) needs { Kit } {
+    for item in [menu.never, menu.one_hour, menu.two_hours] {
+        Kit.set_state(item, check(Kit.tag(item) == minutes))
+    }
+}
+
+/// The state of a checkmark or a switch.
+pub fn check(on: bool) -> i64 { if on { STATE_ON } else { STATE_OFF } }

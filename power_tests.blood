@@ -1,0 +1,55 @@
+/// `power.blood` against a scripted process runner: what is run, and what each answer means.
+namespace cocaine
+
+/// Answers every command with one canned result and fails if the command line is not `want`.
+priv layer Scripted(want: str, code: u8, out: str, err: str): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let line = "${cmd.program} ${std.text.join(cmd.args, " ")}"
+        assert line == want
+        std.sys.Output { status: .Code { code }, stdout: out.clone(), stderr: err.clone() }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn pid() -> u32 { 1 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(code: u8) {}
+}
+
+test "toggling runs exactly the two commands the grant allows" {
+    provide { Scripted("/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 1", 0, "", "") } {
+        assert set_sleep_disabled(true) == .Done
+    }
+    provide { Scripted("/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0", 0, "", "") } {
+        assert set_sleep_disabled(false) == .Done
+    }
+}
+
+test "a refused sudo asks for setup, any other failure does not" {
+    let cmd = "/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 1"
+    provide { Scripted(cmd, 1, "", "sudo: a password is required") } {
+        assert set_sleep_disabled(true) == .GrantMissing
+    }
+    provide { Scripted(cmd, 1, "", "pmset: no") } {
+        assert set_sleep_disabled(true) == .Failed
+    }
+}
+
+test "state is read from pmset" {
+    provide { Scripted("/usr/bin/pmset -g", 0, " SleepDisabled\t\t1\n", "") } {
+        assert read_sleep_disabled()
+    }
+    provide { Scripted("/usr/bin/pmset -g batt", 0, "Now drawing from 'Battery Power'\n -x\t12%; discharging;", "") } {
+        assert read_battery() == Battery { on_battery: true, discharging: true, percent: 12 }
+    }
+}
+
+test "a cancelled auth sheet is not a finished setup, and says nothing" {
+    let cmd = "/usr/bin/osascript -e ${grant_script("jo", "/x/grant.sh")}"
+    // A notification would run a second, different command and trip `Scripted`.
+    provide { Scripted(cmd.clone(), 1, "", "execution error: User canceled. (-128)") } {
+        assert !install_grant("jo", "/x/grant.sh")
+    }
+    provide { Scripted(cmd, 0, "", "") } {
+        assert install_grant("jo", "/x/grant.sh")
+    }
+}

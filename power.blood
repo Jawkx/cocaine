@@ -1,0 +1,51 @@
+/// The app's only contact with power management: `pmset`, `sudo -n` and `osascript`, all run by
+/// absolute path with fixed argument lists. Tests swap `std.sys.Process` for a fake.
+namespace cocaine
+
+struct Ran { code: i64, out: str, err: str }
+
+priv fn run_program(program: str, move args: Vec<str>) -> Ran needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args
+    try {
+        let done = std.sys.Process.run_status(cmd)?
+        let code: i64 = match done.status {
+            .Code { code } => code.to_i64()
+            _ => -1
+        }
+        Ran { code, out: done.stdout.clone(), err: done.stderr.clone() }
+    } catch {
+        std.sys.IoError { .. } => Ran { code: -1, out: "", err: "could not run $program" }
+    }
+}
+
+/// The kernel's own `SleepDisabled` flag, so the menu bar never shows a guess.
+pub fn read_sleep_disabled() -> bool needs { std.sys.Process } {
+    parse_sleep_disabled(run_program("/usr/bin/pmset", ["-g"]).out)
+}
+
+pub fn read_battery() -> Battery needs { std.sys.Process } {
+    parse_battery(run_program("/usr/bin/pmset", ["-g", "batt"]).out)
+}
+
+/// `-n` never prompts. The arguments must match the sudoers grant exactly.
+pub fn set_sleep_disabled(on: bool) -> ToggleResult needs { std.sys.Process } {
+    let flag = if on { "1" } else { "0" }
+    let ran = run_program("/usr/bin/sudo", ["-n", "/usr/bin/pmset", "-a", "disablesleep", flag])
+    classify_toggle(ran.code, ran.err)
+}
+
+pub fn notify(message: str) needs { std.sys.Process } {
+    let _ = run_program("/usr/bin/osascript", ["-e", notification_script(message)])
+}
+
+/// Runs grant.sh behind the macOS auth sheet; true once the grant is installed.
+pub fn install_grant(user: str, grant_path: str) -> bool needs { std.sys.Process } {
+    let ran = run_program("/usr/bin/osascript", ["-e", grant_script(user, grant_path)])
+    if ran.code == 0 { return true }
+    // osascript exits 1 when the sheet is cancelled and says so as error -128.
+    if !ran.err.contains("(-128)") {
+        notify("Setup didn't complete. Try again, or run grant.sh from the app bundle.")
+    }
+    false
+}

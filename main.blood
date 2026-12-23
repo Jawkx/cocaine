@@ -1,0 +1,28 @@
+/// Cocaine: a menu-bar switch that keeps a Mac awake with the lid closed, on battery, with no
+/// external display, by flipping `pmset disablesleep`.
+namespace cocaine
+
+@c_fn("cocaine_launch")
+pub fn on_launch(ctx: Option<std.ffi.Ptr<u8>>) {
+    provide { Kit } {
+        let app = shared_app()
+        Kit.set_delegate(app, make_delegate())
+        Kit.run(app)
+    }
+}
+
+/// The app runs inside `objc`'s exception guard. That is also what makes the compiler mark the
+/// binary as Objective-C code; without the mark the runtime leaves every selector unresolved.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { Kit, objc.TryRuntime, objc.Runtime } {
+        try {
+            objc.try_c_fn(Kit.launch_fn(), 0)?
+            0
+        } catch {
+            objc.Exception { name, reason } => {
+                std.sys.Stdio.eprintln("$APP_NAME: $name: $reason")
+                1
+            }
+        }
+    }
+}

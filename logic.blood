@@ -1,0 +1,159 @@
+/// The rules of the app as pure functions: reading `pmset`, choosing a glyph, deciding when to give
+/// up staying awake, and every string the user sees change. Nothing here touches the system.
+namespace cocaine
+
+pub const APP_NAME: str = "Cocaine"
+pub const FLOOR_DEFAULT: i64 = 15
+pub const FLOOR_MIN: i64 = 5
+pub const FLOOR_MAX: i64 = 50
+
+/// What the menu-bar baggie shows.
+@derive(Copy, Eq, Show)
+pub enum Glyph {
+    /// Empty bag: the Mac sleeps normally.
+    Off
+    /// Full bag: kept awake.
+    On
+    /// Full bag and a dot: kept awake on battery, so the auto-off safety nets are live.
+    Armed
+}
+
+@derive(Copy, Eq, Show)
+pub struct Battery {
+    pub on_battery: bool
+    pub discharging: bool
+    pub percent: i64
+}
+
+/// Whether the battery is really being drained; the safety nets only act then.
+pub fn Battery.draining(b: Battery) -> bool { b.on_battery && b.discharging }
+
+@derive(Copy, Eq, Show)
+pub enum SafetyNet {
+    Hold
+    BatteryFloor
+    LowPowerMode
+}
+
+/// How a privileged toggle ended, from sudo's own exit status and never from re-reading the flag:
+/// a safety net turning sleep back on must not look like a missing grant and prompt again.
+@derive(Copy, Eq, Show)
+pub enum ToggleResult {
+    Done
+    GrantMissing
+    Failed
+}
+
+/// `pmset -g` prints `SleepDisabled 1` while lid-close sleep is off. No such line means it is on.
+pub fn parse_sleep_disabled(out: str) -> bool {
+    for line in out.lines() {
+        if std.text.ascii_lower_str(line).contains("sleepdisabled") {
+            return line.replace("\t", " ").trim().ends_with(" 1")
+        }
+    }
+    false
+}
+
+/// Reads `pmset -g batt`. A Mac without a readable percentage counts as full.
+pub fn parse_battery(out: str) -> Battery {
+    Battery {
+        on_battery: out.contains("Battery Power"),
+        discharging: std.text.ascii_lower_str(out).contains("discharging"),
+        percent: parse_percent(out),
+    }
+}
+
+priv fn parse_percent(out: str) -> i64 {
+    for word in out.replace("\t", " ").replace("\n", " ").replace(";", " ").split(" ") {
+        if word.ends_with("%") {
+            let digits = std.text.strip_suffix(word, "%") ?? ""
+            if (try std.num.parse_i64(digits)).ok() is .Some(n) { return n }
+        }
+    }
+    100
+}
+
+pub fn classify_toggle(exit: i64, stderr: str) -> ToggleResult {
+    if exit == 0 { return .Done }
+    let said = std.text.ascii_lower_str(stderr)
+    if said.contains("a password is required") || said.contains("not allowed") || said.contains("may not run") {
+        .GrantMissing
+    } else {
+        .Failed
+    }
+}
+
+pub fn glyph_for(on: bool, battery: Battery) -> Glyph {
+    if !on { .Off } else if battery.draining() { .Armed } else { .On }
+}
+
+/// The hard floor always wins. Low Power Mode yields to a user who turned the app on deliberately.
+pub fn safety_net(battery: Battery, floor: i64, low_power: bool, forced_on: bool) -> SafetyNet {
+    if !battery.draining() { return .Hold }
+    if battery.percent <= floor { return .BatteryFloor }
+    if low_power && !forced_on { .LowPowerMode } else { .Hold }
+}
+
+pub fn clamp_floor(percent: i64) -> i64 { std.num.clamp<i64>(percent, FLOOR_MIN, FLOOR_MAX) }
+
+priv fn push_two_digits(mut text: str, n: u64) {
+    if n < 10 { text.push("0") }
+    text.push("$n")
+}
+
+/// "Turns off in 1:59:59", or nothing once the time is up.
+pub fn countdown_text(remaining: i64) -> str {
+    if remaining <= 0 { return "" }
+    let secs = remaining.to_u64()
+    let (h, m, s) = (secs / 3600, secs % 3600 / 60, secs % 60)
+    let text = "Turns off in "
+    if h > 0 {
+        text.push("$h:")
+        push_two_digits(mut text, m)
+    } else {
+        text.push("$m")
+    }
+    text.push(":")
+    push_two_digits(mut text, s)
+    text
+}
+
+/// The line under the app's name in the menu.
+pub fn caption_text(glyph: Glyph, floor: i64) -> str {
+    match glyph {
+        .Off => "Sleeps when the lid is closed"
+        .On => "Stays awake with the lid closed"
+        .Armed => "Awake on battery, off at $floor%"
+    }
+}
+
+pub fn tooltip_text(glyph: Glyph, floor: i64) -> str {
+    match glyph {
+        .Off => "$APP_NAME: off. Sleeps normally.\nClick to turn on. Right-click for options."
+        .On => "$APP_NAME: on. Stays awake with the lid closed.\nClick to turn off. Right-click for options."
+        .Armed => "$APP_NAME: on (battery). Auto-off at $floor% or in Low Power Mode.\nClick to turn off. Right-click for options."
+    }
+}
+
+priv const EVENT_LEFT_UP: u64 = 2
+priv const EVENT_RIGHT_UP: u64 = 4
+priv const CONTROL_KEY: u64 = 0x40000
+
+/// Whether a click on the baggie asks for the menu: a right-click, or a left-click with Control.
+pub fn wants_menu(event_type: u64, modifiers: u64) -> bool {
+    event_type == EVENT_RIGHT_UP || event_type == EVENT_LEFT_UP && modifiers & CONTROL_KEY != 0
+}
+
+/// `s` as the inside of an AppleScript string literal.
+pub fn applescript_escape(s: str) -> str { s.replace("\\", "\\\\").replace("\"", "\\\"") }
+
+/// Runs the bundled grant.sh as root behind one native auth sheet. `user` is passed along because
+/// under that sheet the script runs as root and cannot tell who asked.
+pub fn grant_script(user: str, grant_path: str) -> str {
+    let shell = "COCAINE_USER='$user' /bin/bash '$grant_path' --yes"
+    "do shell script \"${applescript_escape(shell)}\" with administrator privileges"
+}
+
+pub fn notification_script(message: str) -> str {
+    "display notification \"${applescript_escape(message)}\" with title \"$APP_NAME\" sound name \"Tink\""
+}

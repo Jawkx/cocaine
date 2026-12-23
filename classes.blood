@@ -1,0 +1,89 @@
+/// The Objective-C side of the app: the delegate class registered at launch, and the C callbacks
+/// AppKit calls. Each callback wires the live services and hands over to `app.blood`.
+namespace cocaine
+
+/// Registers the delegate class and returns its one instance, which also stores the `App`.
+pub fn make_delegate() -> Obj needs { Kit } {
+    let cls = Kit.allocate_class(Kit.object_class(), c"CocaineDelegate", 0) ?? Kit.object_class()
+    let types = c"v@:@"
+    let _ = Kit.add_action(cls, Kit.sel(c"applicationDidFinishLaunching:"), Kit.did_finish_launching_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"statusClicked:"), Kit.status_clicked_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"menuWillOpen:"), Kit.menu_will_open_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"menuDidClose:"), Kit.menu_did_close_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"switchToggled:"), Kit.switch_toggled_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"finishSetup:"), Kit.finish_setup_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"autoOffChosen:"), Kit.auto_off_chosen_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"floorChanged:"), Kit.floor_changed_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"loginToggled:"), Kit.login_toggled_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"poll:"), Kit.poll_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"countdownTick:"), Kit.countdown_tick_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"keepAwakeEnded:"), Kit.keep_awake_ended_fn(), types)
+    let _ = Kit.add_action(cls, Kit.sel(c"quitApp:"), Kit.quit_fn(), types)
+    Kit.register_class(cls)
+    Kit.create_instance(cls, std.mem.size_of<App>())
+}
+
+@c_fn("cocaine_did_finish_launching")
+pub fn on_did_finish_launching(this: Obj, cmd: Sel, note: Obj) {
+    provide { std.sys.Host, Cocoa, std.Unsafe } { did_finish_launching(this) }
+}
+
+@c_fn("cocaine_status_clicked")
+pub fn on_status_clicked(this: Obj, cmd: Sel, button: Obj) {
+    provide { std.sys.Host, Kit, std.Unsafe } { status_clicked(this, button) }
+}
+
+@c_fn("cocaine_menu_will_open")
+pub fn on_menu_will_open(this: Obj, cmd: Sel, menu: Obj) {
+    provide { std.sys.Host, Kit, std.Unsafe } { menu_will_open(this) }
+}
+
+@c_fn("cocaine_menu_did_close")
+pub fn on_menu_did_close(this: Obj, cmd: Sel, menu: Obj) {
+    provide { Kit, std.Unsafe } { menu_did_close(this) }
+}
+
+@c_fn("cocaine_switch_toggled")
+pub fn on_switch_toggled(this: Obj, cmd: Sel, sender: Obj) {
+    provide { std.sys.Host, Kit, std.Unsafe } { request_toggle(this, Kit.state(sender) == STATE_ON) }
+}
+
+@c_fn("cocaine_finish_setup")
+pub fn on_finish_setup(this: Obj, cmd: Sel, argument: Obj) {
+    provide { std.sys.Host, Kit, std.Unsafe } { finish_setup(this) }
+}
+
+@c_fn("cocaine_auto_off_chosen")
+pub fn on_auto_off_chosen(this: Obj, cmd: Sel, item: Obj) {
+    provide { Kit, std.Unsafe } { auto_off_chosen(this, Kit.tag(item)) }
+}
+
+@c_fn("cocaine_floor_changed")
+pub fn on_floor_changed(this: Obj, cmd: Sel, slider: Obj) {
+    provide { Kit, std.Unsafe } { floor_changed(this, Kit.double_value(slider)) }
+}
+
+@c_fn("cocaine_login_toggled")
+pub fn on_login_toggled(this: Obj, cmd: Sel, item: Obj) {
+    provide { std.sys.Host, Kit } { login_toggled(item) }
+}
+
+@c_fn("cocaine_poll")
+pub fn on_poll(this: Obj, cmd: Sel, timer: Obj) {
+    provide { std.sys.Host, Kit, std.Unsafe } { refresh(this) }
+}
+
+@c_fn("cocaine_countdown_tick")
+pub fn on_countdown_tick(this: Obj, cmd: Sel, timer: Obj) {
+    provide { Kit, std.Unsafe } { render_countdown(this) }
+}
+
+@c_fn("cocaine_keep_awake_ended")
+pub fn on_keep_awake_ended(this: Obj, cmd: Sel, timer: Obj) {
+    provide { std.sys.Host, Kit, std.Unsafe } { keep_awake_ended(this) }
+}
+
+@c_fn("cocaine_quit")
+pub fn on_quit(this: Obj, cmd: Sel, sender: Obj) {
+    provide { Kit } { Kit.terminate(shared_app(), .None) }
+}

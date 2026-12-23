@@ -1,0 +1,220 @@
+/// The slice of the Objective-C runtime, AppKit, QuartzCore and ServiceManagement this app calls.
+/// Every selector and class named here must also be listed in `package.blood`.
+namespace cocaine
+
+/// An Objective-C object or class. Not reference-counted: everything the app keeps a handle to is
+/// either owned for the life of the process or owned by AppKit while the handle is in use.
+@derive(Copy, Eq)
+@repr(transparent) pub struct Obj { priv raw: u64 }
+
+@derive(Copy, Eq)
+@repr(transparent) pub struct Sel { priv raw: u64 }
+
+pub extern service Kit {
+    // Runtime: subclasses are built at launch, see `classes.blood`.
+    fn allocate_class(superclass: Obj, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn register_class(cls: Obj) = "objc_registerClassPair"
+    fn add_action(cls: Obj, sel: Sel, imp: std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn create_instance(cls: Obj, extra: u64) -> Obj = "class_createInstance"
+    fn instance_extra(obj: Obj) -> std.ffi.MutPtr<u8> = "object_getIndexedIvars"
+    fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn log(format: Obj, message: Obj) = "NSLog"
+    fn user_name() -> Obj = "NSUserName"
+    fn now() -> f64 = "CFAbsoluteTimeGetCurrent"
+
+    @objc_class("NSAlert") fn alert_class() -> Obj
+    @objc_class("NSApplication") fn application_class() -> Obj
+    @objc_class("NSBezierPath") fn path_class() -> Obj
+    @objc_class("NSBundle") fn bundle_class() -> Obj
+    @objc_class("NSColor") fn color_class() -> Obj
+    @objc_class("NSFont") fn font_class() -> Obj
+    @objc_class("NSGraphicsContext") fn graphics_class() -> Obj
+    @objc_class("NSImage") fn image_class() -> Obj
+    @objc_class("NSMenu") fn menu_class() -> Obj
+    @objc_class("NSMenuItem") fn menu_item_class() -> Obj
+    @objc_class("NSNumber") fn number_class() -> Obj
+    @objc_class("NSObject") fn object_class() -> Obj
+    @objc_class("NSProcessInfo") fn process_info_class() -> Obj
+    @objc_class("NSRunLoop") fn run_loop_class() -> Obj
+    @objc_class("NSSlider") fn slider_class() -> Obj
+    @objc_class("NSStatusBar") fn status_bar_class() -> Obj
+    @objc_class("NSString") fn string_class() -> Obj
+    @objc_class("NSSwitch") fn switch_class() -> Obj
+    @objc_class("NSTextField") fn text_field_class() -> Obj
+    @objc_class("NSTimer") fn timer_class() -> Obj
+    @objc_class("NSUserDefaults") fn defaults_class() -> Obj
+    @objc_class("NSView") fn view_class() -> Obj
+    @objc_class("CABasicAnimation") fn animation_class() -> Obj
+    @objc_class("CAMediaTimingFunction") fn timing_class() -> Obj
+    @objc_class("SMAppService") fn app_service_class() -> Obj
+
+    @objc("alloc") fn alloc(cls: Obj) -> Obj
+    @objc("init") fn init(obj: Obj) -> Obj
+    @objc("retain") fn retain(obj: Obj) -> Obj
+
+    // Foundation
+    @objc("stringWithUTF8String:") fn string(cls: Obj, text: std.ffi.CStr) -> Obj
+    @objc("UTF8String") fn utf8(s: Obj) -> Option<str>
+    @objc("numberWithDouble:") fn number(cls: Obj, value: f64) -> Obj
+    @objc("mainBundle") fn main_bundle(cls: Obj) -> Obj
+    @objc("resourcePath") fn resource_path(bundle: Obj) -> Option<Obj>
+    @objc("standardUserDefaults") fn defaults(cls: Obj) -> Obj
+    @objc("objectForKey:") fn defaults_object(defaults: Obj, key: Obj) -> Option<Obj>
+    @objc("integerForKey:") fn defaults_int(defaults: Obj, key: Obj) -> i64
+    @objc("setInteger:forKey:") fn defaults_set_int(defaults: Obj, value: i64, key: Obj)
+    @objc("processInfo") fn process_info(cls: Obj) -> Obj
+    @objc("isLowPowerModeEnabled") fn low_power_mode(info: Obj) -> bool
+    @objc("timerWithTimeInterval:target:selector:userInfo:repeats:")
+    fn timer(cls: Obj, seconds: f64, target: Obj, action: Sel, info: Option<Obj>, repeats: bool) -> Obj
+    @objc("mainRunLoop") fn main_run_loop(cls: Obj) -> Obj
+    @objc("addTimer:forMode:") fn add_timer(run_loop: Obj, timer: Obj, mode: Obj)
+    @objc("performSelector:withObject:afterDelay:")
+    fn perform_later(target: Obj, action: Sel, argument: Obj, seconds: f64)
+    @objc("invalidate") fn timer_invalidate(timer: Obj)
+
+    // Application, events, alert
+    @objc("sharedApplication") fn shared_application(cls: Obj) -> Obj
+    @objc("setActivationPolicy:") fn set_activation_policy(app: Obj, policy: i64) -> bool
+    @objc("setDelegate:") fn set_delegate(object: Obj, delegate: Obj)
+    @objc("activateIgnoringOtherApps:") fn activate(app: Obj, ignoring_others: bool)
+    @objc("run") fn run(app: Obj)
+    @objc("terminate:") fn terminate(app: Obj, sender: Option<Obj>)
+    @objc("currentEvent") fn current_event(app: Obj) -> Option<Obj>
+    @objc("type") fn event_type(event: Obj) -> u64
+    @objc("modifierFlags") fn event_modifiers(event: Obj) -> u64
+    @objc("setMessageText:") fn alert_set_message(alert: Obj, text: Obj)
+    @objc("setInformativeText:") fn alert_set_details(alert: Obj, text: Obj)
+    @objc("setAlertStyle:") fn alert_set_style(alert: Obj, style: u64)
+    @objc("addButtonWithTitle:") fn alert_add_button(alert: Obj, title: Obj) -> Obj
+    @objc("runModal") fn alert_run(alert: Obj) -> i64
+
+    // Login item
+    @objc("mainAppService") fn main_app_service(cls: Obj) -> Obj
+    @objc("status") fn service_status(service: Obj) -> i64
+    @objc("registerAndReturnError:") fn service_register(service: Obj, mut error: Option<Obj>) -> bool
+    @objc("unregisterAndReturnError:") fn service_unregister(service: Obj, mut error: Option<Obj>) -> bool
+    @objc("localizedDescription") fn error_text(error: Obj) -> Obj
+
+    // Status item and menu
+    @objc("systemStatusBar") fn system_status_bar(cls: Obj) -> Obj
+    @objc("statusItemWithLength:") fn status_item(bar: Obj, length: f64) -> Obj
+    @objc("button") fn status_button(item: Obj) -> Option<Obj>
+    @objc("setMenu:") fn status_set_menu(item: Obj, menu: Option<Obj>)
+    @objc("sendActionOn:") fn send_action_on(button: Obj, events: u64) -> i64
+    @objc("performClick:") fn perform_click(button: Obj, sender: Option<Obj>)
+    @objc("setAutoenablesItems:") fn set_autoenables(menu: Obj, automatic: bool)
+    @objc("addItem:") fn add_item(menu: Obj, item: Obj)
+    @objc("cancelTracking") fn cancel_tracking(menu: Obj)
+    @objc("separatorItem") fn separator(cls: Obj) -> Obj
+    @objc("sectionHeaderWithTitle:") fn section_header(cls: Obj, title: Obj) -> Obj
+    @objc("setTitle:") fn set_title(item: Obj, title: Obj)
+    @objc("setKeyEquivalent:") fn set_key_equivalent(item: Obj, key: Obj)
+    @objc("setTag:") fn set_tag(item: Obj, tag: i64)
+    @objc("tag") fn tag(item: Obj) -> i64
+    @objc("setEnabled:") fn set_enabled(item: Obj, enabled: bool)
+    @objc("setHidden:") fn set_hidden(item: Obj, hidden: bool)
+    @objc("setView:") fn set_view(item: Obj, view: Obj)
+
+    // Views and controls
+    @objc("initWithFrame:") fn init_frame(view: Obj, move frame: objc.CgRect) -> Obj
+    @objc("setFrame:") fn set_frame(view: Obj, move frame: objc.CgRect)
+    @objc("intrinsicContentSize") fn intrinsic_size(view: Obj) -> objc.CgSize
+    @objc("addSubview:") fn add_subview(view: Obj, child: Obj)
+    @objc("setWantsLayer:") fn set_wants_layer(view: Obj, wants: bool)
+    @objc("layer") fn layer(view: Obj) -> Option<Obj>
+    @objc("setTarget:") fn set_target(control: Obj, target: Obj)
+    @objc("setAction:") fn set_action(control: Obj, action: Sel)
+    @objc("setState:") fn set_state(control: Obj, state: i64)
+    @objc("state") fn state(control: Obj) -> i64
+    @objc("setImage:") fn set_image(view: Obj, image: Obj)
+    @objc("setAccessibilityLabel:") fn set_accessibility_label(view: Obj, text: Obj)
+    @objc("setToolTip:") fn set_tooltip(view: Obj, text: Obj)
+    @objc("labelWithString:") fn label(cls: Obj, text: Obj) -> Obj
+    @objc("setStringValue:") fn set_text(field: Obj, text: Obj)
+    @objc("setFont:") fn set_font(field: Obj, font: Obj)
+    @objc("setTextColor:") fn set_text_color(field: Obj, color: Obj)
+    @objc("setAlignment:") fn set_alignment(field: Obj, alignment: i64)
+    @objc("setLineBreakMode:") fn set_line_break(field: Obj, mode: u64)
+    @objc("sliderWithValue:minValue:maxValue:target:action:")
+    fn slider(cls: Obj, value: f64, min: f64, max: f64, target: Obj, action: Sel) -> Obj
+    @objc("setContinuous:") fn set_continuous(control: Obj, continuous: bool)
+    @objc("doubleValue") fn double_value(control: Obj) -> f64
+
+    // Layers
+    @objc("addAnimation:forKey:") fn layer_animate(layer: Obj, animation: Obj, key: Obj)
+    @objc("animationWithKeyPath:") fn animation(cls: Obj, key_path: Obj) -> Obj
+    @objc("setFromValue:") fn animation_set_from(animation: Obj, value: Obj)
+    @objc("setToValue:") fn animation_set_to(animation: Obj, value: Obj)
+    @objc("setDuration:") fn animation_set_duration(animation: Obj, seconds: f64)
+    @objc("setTimingFunction:") fn animation_set_timing(animation: Obj, timing: Obj)
+    @objc("functionWithName:") fn timing(cls: Obj, name: Obj) -> Obj
+
+    // Colours, fonts, drawing
+    @objc("labelColor") fn label_color(cls: Obj) -> Obj
+    @objc("secondaryLabelColor") fn secondary_color(cls: Obj) -> Obj
+    @objc("colorWithSRGBRed:green:blue:alpha:") fn rgba(cls: Obj, r: f64, g: f64, b: f64, a: f64) -> Obj
+    @objc("set") fn color_set(color: Obj)
+    @objc("systemFontOfSize:weight:") fn font(cls: Obj, size: f64, weight: f64) -> Obj
+    @objc("monospacedDigitSystemFontOfSize:weight:") fn digit_font(cls: Obj, size: f64, weight: f64) -> Obj
+    @objc("menuFontOfSize:") fn menu_font(cls: Obj, size: f64) -> Obj
+    // The block really receives the rect to draw in. It is left undeclared: Blood 0.0.19 reads a
+    // struct passed to a block from the wrong registers, and the caller knows the size anyway.
+    @objc_block("repeatable") fn draw_block(f: () -> bool) -> objc.ObjcBlock<fn() -> bool>
+    @objc("imageWithSize:flipped:drawingHandler:")
+    fn drawn_image(cls: Obj, move size: objc.CgSize, flipped: bool, draw: objc.ObjcBlock<fn() -> bool>) -> Obj
+    @objc("setTemplate:") fn image_set_template(image: Obj, template: bool)
+    @objc("setAccessibilityDescription:") fn image_set_description(image: Obj, text: Obj)
+    @objc("saveGraphicsState") fn graphics_save(cls: Obj)
+    @objc("restoreGraphicsState") fn graphics_restore(cls: Obj)
+    @objc("bezierPath") fn path(cls: Obj) -> Obj
+    @objc("bezierPathWithOvalInRect:") fn oval(cls: Obj, move rect: objc.CgRect) -> Obj
+    @objc("moveToPoint:") fn move_to(path: Obj, move p: objc.CgPoint)
+    @objc("lineToPoint:") fn line_to(path: Obj, move p: objc.CgPoint)
+    @objc("curveToPoint:controlPoint1:controlPoint2:")
+    fn curve_to(path: Obj, move p: objc.CgPoint, move c1: objc.CgPoint, move c2: objc.CgPoint)
+    @objc("closePath") fn close_path(path: Obj)
+    @objc("setLineJoinStyle:") fn set_line_join(path: Obj, style: u64)
+    @objc("setLineWidth:") fn set_line_width(path: Obj, width: f64)
+    @objc("addClip") fn add_clip(path: Obj)
+    @objc("fill") fn fill(path: Obj)
+    @objc("stroke") fn stroke(path: Obj)
+
+    // Addresses of the callbacks in `classes.blood`.
+    @c_symbol("cocaine_launch") fn launch_fn() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("cocaine_did_finish_launching") fn did_finish_launching_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_status_clicked") fn status_clicked_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_switch_toggled") fn switch_toggled_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_finish_setup") fn finish_setup_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_menu_will_open") fn menu_will_open_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_menu_did_close") fn menu_did_close_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_auto_off_chosen") fn auto_off_chosen_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_floor_changed") fn floor_changed_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_login_toggled") fn login_toggled_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_poll") fn poll_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_countdown_tick") fn countdown_tick_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_keep_awake_ended") fn keep_awake_ended_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @c_symbol("cocaine_quit") fn quit_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+}
+
+/// What the UI code needs to call AppKit and hand it blocks.
+pub bundle Cocoa = { Kit, objc.BlockSys, objc.DarwinBlockRuntime }
+
+pub const STATE_OFF: i64 = 0
+pub const STATE_ON: i64 = 1
+pub const WEIGHT_REGULAR: f64 = 0.0
+pub const WEIGHT_SEMIBOLD: f64 = 0.3
+
+/// An autoreleased `NSString`; text holding a NUL byte becomes the empty string.
+pub fn ns(text: str) -> Obj needs { Kit } {
+    provide { std.mem.Arena } {
+        Kit.string(Kit.string_class(), std.ffi.CStr.from_str(text) ?? c"")
+    }
+}
+
+pub fn rgba(r: f64, g: f64, b: f64, a: f64) -> Obj needs { Kit } {
+    Kit.rgba(Kit.color_class(), r / 255.0, g / 255.0, b / 255.0, a)
+}
+
+pub fn shared_app() -> Obj needs { Kit } { Kit.shared_application(Kit.application_class()) }
+
+pub fn rect(x: f64, y: f64, w: f64, h: f64) -> objc.CgRect { objc.CgRect.new(x, y, w, h) }

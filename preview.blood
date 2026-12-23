@@ -1,0 +1,91 @@
+/// Draws the menu-bar glyphs and the real menu to PNG files without touching the Mac's state:
+/// `pmset` and `sudo` are answered by a stand-in. Run by `render.blood`.
+namespace cocaine
+
+/// A Mac that says it is on battery, with sleep disabled or not.
+priv layer StandIn(on: bool): std.sys.Process {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        let flag = if on { "1" } else { "0" }
+        let stdout = if cmd.args.contains("batt") {
+            "Now drawing from 'Battery Power'\n -InternalBattery-0\t76%; discharging; 5:04 remaining"
+        } else {
+            " SleepDisabled\t\t$flag"
+        }
+        std.sys.Output { status: .Code { code: 0 }, stdout, stderr: "" }
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "" }
+    fn pid() -> u32 { 1 }
+    fn kill(pid: u64, sig: i32) fails { std.os.Errno } {}
+    fn ignore_sigpipe() {}
+    fn exit(code: u8) {}
+}
+
+priv fn draw_glyph_row() needs { Cocoa, Bitmap } {
+    // Three states at 8x, then at the menu bar's real size and at twice that.
+    let x: f64 = 16.0
+    Kit.color_set(rgba(255.0, 255.0, 255.0, 1.0))
+    Kit.fill(Bitmap.rectangle(Kit.path_class(), rect(0.0, 0.0, 780.0, 192.0)))
+    for glyph in [Glyph.Off, Glyph.On, Glyph.Armed] {
+        let image = make_glyph(glyph)
+        Bitmap.draw_image(image, rect(x, 16.0, GLYPH_WIDTH * 8.0, GLYPH_HEIGHT * 8.0))
+        Bitmap.draw_image(image, rect(592.0 + x * 0.3, 60.0, GLYPH_WIDTH, GLYPH_HEIGHT))
+        Bitmap.draw_image(image, rect(592.0 + x * 0.3, 96.0, GLYPH_WIDTH * 2.0, GLYPH_HEIGHT * 2.0))
+        x += 192.0
+    }
+}
+
+/// Saves the menu's contents at twice their size. macOS draws the glass behind them itself, out of a
+/// view's reach, so a plain plate stands in for it.
+priv fn save_menu(rep: Obj, size: objc.CgSize, path: str) needs { Kit, Bitmap } {
+    let (w, h) = (size.width * 2.0, size.height * 2.0)
+    let shade: f64 = if path.ends_with("dark.png") { 44.0 } else { 246.0 }
+    // Through an image, because a bare representation replaces the plate instead of blending with it.
+    let image = Kit.init(Kit.alloc(Kit.image_class()))
+    Bitmap.add_rep(image, rep)
+    let _ = draw_png(path, w.to_u64(), h.to_u64()) { =>
+        Kit.color_set(rgba(shade, shade, shade, 1.0))
+        Kit.fill(Bitmap.rounded_rect(Kit.path_class(), rect(0.0, 0.0, w, h), 24.0, 24.0))
+        Bitmap.draw_image(image, rect(0.0, 0.0, w, h))
+    }
+}
+
+/// Photographs the open menu into the file named by the timer's `userInfo`, then closes the menu.
+@c_fn("cocaine_snap_menu")
+pub fn on_snap_menu(this: Obj, cmd: Sel, timer: Obj) {
+    provide { Kit, Bitmap, std.Unsafe } {
+        let menu = App.load(Bitmap.delegate(shared_app())).menu
+        if Bitmap.window(menu.toggle) is .Some(window) {
+            let view = Bitmap.content(window)
+            let rep = Bitmap.cache_rep(view, Bitmap.bounds(view))
+            Bitmap.cache_display(view, Bitmap.bounds(view), rep)
+            save_menu(rep, Bitmap.bounds(view).size, Kit.utf8(Bitmap.user_info(timer)) ?? "")
+        }
+        Kit.cancel_tracking(menu.root)
+    }
+}
+
+/// Opens the menu on screen for a moment: only an open `NSMenu` draws itself.
+priv fn snap_menu(delegate: Obj, appearance: str, path: str) needs { Kit, Bitmap, std.Unsafe } {
+    let app = shared_app()
+    Bitmap.set_appearance(app, Bitmap.appearance(Bitmap.appearance_class(), ns(appearance)))
+    let timer = Kit.timer(Kit.timer_class(), 0.5, delegate, Kit.sel(c"snapMenu:"), .Some(ns(path)), false)
+    Kit.add_timer(Kit.main_run_loop(Kit.run_loop_class()), timer, ns("kCFRunLoopCommonModes"))
+    let _ = Bitmap.pop_up(App.load(delegate).menu.root, .None, objc.CgPoint.new(200.0, 700.0), .None)
+}
+
+/// Every preview, into `dir`; false when the glyphs cannot be written.
+pub fn write_previews(dir: str) -> bool needs { Cocoa, Bitmap, std.Unsafe } {
+    let done = draw_png("$dir/glyphs.png", 780, 192, { => draw_glyph_row() })
+    let delegate = make_delegate()
+    let _ = Kit.add_action(Bitmap.class_of(delegate), Kit.sel(c"snapMenu:"), Bitmap.snap_menu_fn(), c"v@:@")
+    Kit.set_delegate(shared_app(), delegate)
+    build(delegate, FLOOR_DEFAULT)
+    // Without its delegate the menu keeps the stand-in's state instead of reading the real one.
+    Bitmap.clear_delegate(App.load(delegate).menu.root, .None)
+    provide { StandIn(false) } { show_state(delegate, read_sleep_disabled()) }
+    snap_menu(delegate, "NSAppearanceNameAqua", "$dir/menu-off-light.png")
+    provide { StandIn(true) } { show_state(delegate, read_sleep_disabled()) }
+    auto_off_chosen(delegate, 60)
+    snap_menu(delegate, "NSAppearanceNameDarkAqua", "$dir/menu-on-dark.png")
+    done
+}

@@ -1,0 +1,100 @@
+/// The zip baggie: a monochrome template for the menu bar, and the parts the app icon paints in
+/// colour. The bag leans; the powder in it has settled level, so only the bag is drawn tilted.
+namespace cocaine
+
+pub const GLYPH_WIDTH: f64 = 22.0
+pub const GLYPH_HEIGHT: f64 = 20.0
+
+/// The bag's lean, 25 degrees anticlockwise.
+priv const TILT_COS: f64 = 0.9063
+priv const TILT_SIN: f64 = 0.4226
+/// Half the bag's width and height, and how far above its middle the zip runs.
+priv const HALF_W: f64 = 5.4
+priv const HALF_H: f64 = 6.9
+priv const ZIP: f64 = 4.4
+
+/// Puts the middle of the bag at `(x, y)`, with `k` canvas units to a menu-bar point.
+@derive(Copy)
+pub struct Pen { pub x: f64, pub y: f64, pub k: f64 }
+
+/// A point on the page, measured from the middle of the bag.
+priv fn Pen.level(p: Pen, x: f64, y: f64) -> objc.CgPoint { objc.CgPoint.new(p.x + x * p.k, p.y + y * p.k) }
+
+/// A point on the bag, which leans.
+priv fn Pen.leaning(p: Pen, x: f64, y: f64) -> objc.CgPoint {
+    p.level(x * TILT_COS - y * TILT_SIN, x * TILT_SIN + y * TILT_COS)
+}
+
+pub fn Pen.dot(p: Pen, x: f64, y: f64, size: f64) -> Obj needs { Kit } {
+    Kit.oval(Kit.path_class(), rect(p.x + x * p.k, p.y + y * p.k, size * p.k, size * p.k))
+}
+
+/// The part of the bag from `bottom` to its top edge.
+priv fn bag_above(p: Pen, bottom: f64) -> Obj needs { Kit } {
+    let path = Kit.path(Kit.path_class())
+    Kit.move_to(path, p.leaning(-HALF_W, bottom))
+    Kit.line_to(path, p.leaning(HALF_W, bottom))
+    Kit.line_to(path, p.leaning(HALF_W, HALF_H))
+    Kit.line_to(path, p.leaning(-HALF_W, HALF_H))
+    Kit.close_path(path)
+    Kit.set_line_join(path, 1)
+    path
+}
+
+pub fn bag_path(p: Pen) -> Obj needs { Kit } { bag_above(p, -HALF_H) }
+
+/// The strip above the zip.
+pub fn strip_path(p: Pen) -> Obj needs { Kit } { bag_above(p, ZIP) }
+
+pub fn zip_path(p: Pen) -> Obj needs { Kit } {
+    let path = Kit.path(Kit.path_class())
+    Kit.move_to(path, p.leaning(-HALF_W, ZIP))
+    Kit.line_to(path, p.leaning(HALF_W, ZIP))
+    path
+}
+
+/// The powder, with a drift against the left side. It is wider than the bag, so clip it to the bag.
+pub fn powder_path(p: Pen) -> Obj needs { Kit } {
+    let path = Kit.path(Kit.path_class())
+    Kit.move_to(path, p.level(-9.0, -10.0))
+    Kit.line_to(path, p.level(-9.0, 0.6))
+    Kit.curve_to(path, p.level(-1.2, 0.2), p.level(-6.0, 1.3), p.level(-3.4, 1.2))
+    Kit.curve_to(path, p.level(3.6, -1.2), p.level(0.6, -0.7), p.level(2.0, -1.8))
+    Kit.curve_to(path, p.level(9.0, -1.0), p.level(5.0, -0.6), p.level(6.4, -0.5))
+    Kit.line_to(path, p.level(9.0, -10.0))
+    Kit.close_path(path)
+    path
+}
+
+priv fn draw_glyph(glyph: Glyph) needs { Kit } {
+    let p = Pen { x: GLYPH_WIDTH / 2.0, y: GLYPH_HEIGHT / 2.0, k: 1.0 }
+    Kit.color_set(rgba(0.0, 0.0, 0.0, 1.0))
+    let bag = bag_path(p)
+    if glyph != .Off {
+        Kit.graphics_save(Kit.graphics_class())
+        Kit.add_clip(bag)
+        Kit.fill(powder_path(p))
+        Kit.graphics_restore(Kit.graphics_class())
+    }
+    Kit.set_line_width(bag, 1.3)
+    Kit.stroke(bag)
+    let zip = zip_path(p)
+    Kit.set_line_width(zip, 1.1)
+    Kit.stroke(zip)
+    // The lean leaves the top right corner free for the badge.
+    if glyph == .Armed { Kit.fill(p.dot(6.4, 5.2, 4.2)) }
+}
+
+/// The menu-bar image for `glyph`: a template, so macOS tints it for light, dark and highlighted
+/// bars. Drawn on demand, so it is sharp at any display scale. Retained; the app keeps it forever.
+pub fn make_glyph(glyph: Glyph) -> Obj needs { Cocoa } {
+    let draw = Kit.draw_block() {
+        draw_glyph(glyph)
+        true
+    }
+    let image = Kit.drawn_image(Kit.image_class(), objc.CgSize.new(GLYPH_WIDTH, GLYPH_HEIGHT), false, draw)
+    objc.block_release(move draw)
+    Kit.image_set_template(image, true)
+    Kit.image_set_description(image, ns(APP_NAME))
+    Kit.retain(image)
+}

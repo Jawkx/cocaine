@@ -1,0 +1,42 @@
+/// The artwork tool, a second program in this package. `build.sh --render` runs it:
+///
+///     blood build cocaine.render.main -o render && ./render OUT_DIR
+///
+/// It writes `OUT_DIR/Cocaine.iconset` for `iconutil`, and previews of the glyphs and the menu.
+namespace cocaine.render
+
+extern service Entry {
+    @c_symbol("cocaine_render") fn render_fn() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
+}
+
+@c_fn("cocaine_render")
+pub fn on_render(ctx: Option<std.ffi.Ptr<u8>>) {
+    provide { std.sys.Host, cocaine.Cocoa, cocaine.Bitmap, std.Unsafe } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: render OUT_DIR")
+            std.sys.Process.exit(2)
+        }
+        let iconset = "${args[0]}/${cocaine.APP_NAME}.iconset"
+        let made = (try std.sys.Fs.make_dir_all(iconset)) is .Ok(_)
+        if !(made && cocaine.write_iconset(iconset) && cocaine.write_previews(args[0])) {
+            std.sys.Stdio.eprintln("cannot write to ${args[0]}")
+            std.sys.Process.exit(1)
+        }
+    }
+}
+
+/// Guarded for the same two reasons as the app's own `main`.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { Entry, objc.TryRuntime, objc.Runtime } {
+        try {
+            objc.try_c_fn(Entry.render_fn(), 0)?
+            0
+        } catch {
+            objc.Exception { name, reason } => {
+                std.sys.Stdio.eprintln("$name: $reason")
+                1
+            }
+        }
+    }
+}

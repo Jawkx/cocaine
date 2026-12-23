@@ -1,0 +1,94 @@
+/// The app icon: the menu bar's full baggie, in white, on a black plate. Greys only. Run by `render.blood`.
+namespace cocaine
+
+@derive(Copy)
+priv struct Speck { x: f64, y: f64, d: f64 }
+
+/// Grain in the powder, measured from the middle of the bag.
+priv const SPECKS: [Speck; 10] = [
+    Speck { x: -3.6, y: -0.2, d: 0.42 }, Speck { x: -1.9, y: -1.6, d: 0.34 },
+    Speck { x: -2.9, y: -4.4, d: 0.34 }, Speck { x: -0.4, y: -3.4, d: 0.42 },
+    Speck { x: 1.3, y: -2.0, d: 0.34 }, Speck { x: 2.3, y: -4.2, d: 0.42 },
+    Speck { x: 4.4, y: -2.2, d: 0.34 }, Speck { x: 5.6, y: -3.5, d: 0.42 },
+    Speck { x: 0.2, y: -5.7, d: 0.34 }, Speck { x: -1.9, y: -6.7, d: 0.42 },
+]
+
+/// Apple's plate shape: a superellipse, not a rounded rectangle.
+priv fn plate_path(x: f64, y: f64, size: f64) -> Obj needs { Kit } {
+    let path = Kit.path(Kit.path_class())
+    let r = size / 2.0
+    for i in 0..720 {
+        let angle = i.to_f64() / 720.0 * 6.283185307179586
+        let (c, s) = (std.f64.cos(angle), std.f64.sin(angle))
+        let dx = std.f64.pow(std.f64.abs(c), 0.4) * (if c < 0.0 { -r } else { r })
+        let dy = std.f64.pow(std.f64.abs(s), 0.4) * (if s < 0.0 { -r } else { r })
+        let p = objc.CgPoint.new(x + r + dx, y + r + dy)
+        if i == 0 { Kit.move_to(path, p) } else { Kit.line_to(path, p) }
+    }
+    Kit.close_path(path)
+    path
+}
+
+priv fn gradient(colors: [Obj]) -> Obj needs { Kit, Bitmap } {
+    let list = Bitmap.array(Bitmap.array_class())
+    for color in colors { Bitmap.array_add(list, color) }
+    Bitmap.init_gradient(Kit.alloc(Bitmap.gradient_class()), list)
+}
+
+priv fn cast_shadow(alpha: f64, drop: f64, blur: f64) needs { Kit, Bitmap } {
+    let shadow = Kit.init(Kit.alloc(Bitmap.shadow_class()))
+    Bitmap.shadow_set_color(shadow, rgba(0.0, 0.0, 0.0, alpha))
+    Bitmap.shadow_set_offset(shadow, objc.CgSize.new(0.0, -drop))
+    Bitmap.shadow_set_blur(shadow, blur)
+    Kit.color_set(shadow)
+}
+
+pub fn draw_icon(size: f64) needs { Kit, Bitmap } {
+    let gutter = size * 100.0 / 1024.0
+    let plate = plate_path(gutter, gutter, size - 2.0 * gutter)
+    let black = [rgba(58.0, 58.0, 58.0, 1.0), rgba(20.0, 20.0, 20.0, 1.0)]
+    Bitmap.fill_gradient(gradient(black), plate, -90.0)
+
+    // The menu bar's bag, filling most of the plate.
+    let k = size * 0.60 / 18.0
+    let pen = Pen { x: size / 2.0, y: size / 2.0, k }
+    let white = rgba(255.0, 255.0, 255.0, 1.0)
+    let bag = bag_path(pen)
+
+    // Clear plastic: a faint white body and a brighter strip above the zip.
+    Kit.graphics_save(Kit.graphics_class())
+    cast_shadow(0.35, size * 0.012, size * 0.03)
+    Kit.color_set(rgba(255.0, 255.0, 255.0, 0.08))
+    Kit.fill(bag)
+    Kit.graphics_restore(Kit.graphics_class())
+    Kit.color_set(rgba(255.0, 255.0, 255.0, 0.14))
+    Kit.fill(strip_path(pen))
+
+    Kit.graphics_save(Kit.graphics_class())
+    Kit.add_clip(bag)
+    Bitmap.fill_gradient(gradient([white, rgba(224.0, 224.0, 224.0, 1.0)]), powder_path(pen), -90.0)
+    if size >= 128.0 {
+        Kit.color_set(rgba(0.0, 0.0, 0.0, 0.38))
+        for s in SPECKS { Kit.fill(pen.dot(s.x, s.y, s.d)) }
+    }
+    Kit.graphics_restore(Kit.graphics_class())
+    Kit.color_set(white)
+    Kit.set_line_width(bag, 0.8 * k)
+    Kit.stroke(bag)
+    let zip = zip_path(pen)
+    Kit.set_line_width(zip, 0.8 * k)
+    Kit.stroke(zip)
+}
+
+/// Every size `iconutil` wants, into `dir`; false at the first file that cannot be written.
+pub fn write_iconset(dir: str) -> bool needs { Kit, Bitmap } {
+    let sizes: [u64; 5] = [16, 32, 128, 256, 512]
+    for points in sizes {
+        for scale in 1..=2 {
+            let pixels = points * scale
+            let suffix = if scale == 2 { "@2x" } else { "" }
+            if !draw_png("$dir/icon_${points}x$points$suffix.png", pixels, pixels, { => draw_icon(pixels.to_f64()) }) { return false }
+        }
+    }
+    true
+}

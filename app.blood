@@ -1,0 +1,361 @@
+/// The app's behaviour: a left-click on the baggie toggles, a right-click opens the menu, and the timers and safety nets behind them.
+/// Everything runs on the main thread, on AppKit's run loop.
+namespace cocaine
+
+priv const POLL_SECONDS: f64 = 60.0
+priv const FLOOR_KEY: str = "batteryFloorPercent"
+priv const SERVICE_ENABLED: i64 = 1
+priv const ALERT_FIRST_BUTTON: i64 = 1000
+/// Left and right mouse up.
+priv const CLICK_MASK: u64 = 20
+priv const VARIABLE_LENGTH: f64 = -1.0
+
+/// Everything the app remembers. It lives in the delegate object (see `App.load`) and dies with the
+/// process: nothing but the battery floor is ever saved, so a launch always starts from the truth.
+@derive(Copy)
+pub struct App {
+    pub status_item: Obj
+    pub menu: Menu
+    pub menu_open: bool
+    pub off_glyph: Obj
+    pub on_glyph: Obj
+    pub armed_glyph: Obj
+    pub glyph: Glyph
+    pub floor: i64
+    pub on: bool
+    /// The user turned it on deliberately; honoured over Low Power Mode, never over the floor.
+    pub forced_on: bool
+    /// 0 stays on until turned off.
+    pub auto_off_minutes: i64
+    pub keep_awake_timer: Option<Obj>
+    pub keep_awake_ends: f64
+    /// Refreshes the countdown each second, only while the menu is open.
+    pub ticker: Option<Obj>
+}
+
+/// Callers load, change and store without calling AppKit in between, so a callback that runs inside
+/// an AppKit call can never have its change overwritten.
+pub fn App.load(this: Obj) -> App needs { Kit, std.Unsafe } {
+    std.ffi.MutPtr.from_raw<App>(Kit.instance_extra(this).raw()).read()
+}
+
+pub fn App.store(this: Obj, app: App) needs { Kit, std.Unsafe } {
+    std.ffi.MutPtr.from_raw<App>(Kit.instance_extra(this).raw()).write(app)
+}
+
+// Launch
+
+/// Builds the glyphs, status item and menu, all showing "off". `refresh` then shows the truth.
+pub fn build(this: Obj, floor: i64) needs { Cocoa, std.Unsafe } {
+    let off_glyph = make_glyph(.Off)
+    let on_glyph = make_glyph(.On)
+    let armed_glyph = make_glyph(.Armed)
+    let bar = Kit.system_status_bar(Kit.status_bar_class())
+    let status_item = Kit.retain(Kit.status_item(bar, VARIABLE_LENGTH))
+    if Kit.status_button(status_item) is .Some(button) {
+        Kit.set_image(button, off_glyph)
+        Kit.set_target(button, this)
+        Kit.set_action(button, Kit.sel(c"statusClicked:"))
+        let _ = Kit.send_action_on(button, CLICK_MASK)
+    }
+    App.store(this, App {
+        status_item,
+        menu: build_menu(this, floor),
+        menu_open: false,
+        off_glyph,
+        on_glyph,
+        armed_glyph,
+        glyph: .Off,
+        floor,
+        on: false,
+        forced_on: false,
+        auto_off_minutes: 0,
+        keep_awake_timer: .None,
+        keep_awake_ends: 0.0,
+        ticker: .None,
+    })
+}
+
+pub fn did_finish_launching(this: Obj) needs { Cocoa, std.Unsafe, std.sys.Process } {
+    let _ = Kit.set_activation_policy(shared_app(), 1)
+    build(this, saved_floor())
+    refresh(this)
+    let _ = schedule(this, POLL_SECONDS, Kit.sel(c"poll:"), true)
+}
+
+priv fn saved_floor() -> i64 needs { Kit } {
+    let defaults = Kit.defaults(Kit.defaults_class())
+    if Kit.defaults_object(defaults, ns(FLOOR_KEY)) is .None { return FLOOR_DEFAULT }
+    clamp_floor(Kit.defaults_int(defaults, ns(FLOOR_KEY)))
+}
+
+/// Starts a timer that also fires while the menu is open, when the run loop is in a mode of its own.
+priv fn schedule(this: Obj, seconds: f64, action: Sel, repeats: bool) -> Obj needs { Kit } {
+    let timer = Kit.timer(Kit.timer_class(), seconds, this, action, .None, repeats)
+    Kit.add_timer(Kit.main_run_loop(Kit.run_loop_class()), timer, ns("kCFRunLoopCommonModes"))
+    timer
+}
+
+// Clicks and menu
+
+/// The menu is attached to the status item only while it is open: a status item that has a menu
+/// opens it on every click, and a left-click has to toggle.
+pub fn status_clicked(this: Obj, button: Obj) needs { Kit, std.Unsafe, std.sys.Process } {
+    let menu = match Kit.current_event(shared_app()) {
+        .Some(event) => wants_menu(Kit.event_type(event), Kit.event_modifiers(event))
+        .None => false
+    }
+    if menu {
+        let app = App.load(this)
+        Kit.status_set_menu(app.status_item, .Some(app.menu.root))
+        Kit.perform_click(button, .None)
+    } else {
+        request_toggle(this, !read_sleep_disabled())
+    }
+}
+
+pub fn menu_will_open(this: Obj) needs { Kit, std.Unsafe, std.sys.Process } {
+    refresh(this)
+    let app = App.load(this)
+    app.menu_open = true
+    App.store(this, app)
+    Kit.set_state(app.menu.login, check(opens_at_login()))
+    if app.keep_awake_timer is .Some(_) { start_ticker(this) }
+    render_countdown(this)
+}
+
+pub fn menu_did_close(this: Obj) needs { Kit, std.Unsafe } {
+    let app = App.load(this)
+    app.menu_open = false
+    App.store(this, app)
+    stop_ticker(this)
+    Kit.status_set_menu(app.status_item, .None)
+}
+
+// The switch
+
+/// Shared by a left-click on the baggie and the menu's switch.
+pub fn request_toggle(this: Obj, want_on: bool) needs { Kit, std.Unsafe, std.sys.Process } {
+    let result = set_sleep_disabled(want_on)
+    if want_on && result == .GrantMissing {
+        // The setup shows an alert, so close the menu and wait until the run loop has left it.
+        let menu = App.load(this).menu
+        Kit.set_state(menu.toggle, STATE_OFF)
+        Kit.cancel_tracking(menu.root)
+        Kit.perform_later(this, Kit.sel(c"finishSetup:"), this, 0.0)
+        return
+    }
+    finish_toggle(this, want_on, result)
+}
+
+/// Asks for the missing grant, then turns on.
+pub fn finish_setup(this: Obj) needs { Kit, std.Unsafe, std.sys.Process } {
+    let result: ToggleResult = if ask_for_grant() { set_sleep_disabled(true) } else { .GrantMissing }
+    if result == .Done {
+        finish_toggle(this, true, result)
+    } else {
+        notify("Couldn't keep awake. The permission isn't set up yet.")
+        refresh(this)
+    }
+}
+
+priv fn finish_toggle(this: Obj, want_on: bool, result: ToggleResult) needs { Kit, std.Unsafe, std.sys.Process } {
+    let app = App.load(this)
+    app.forced_on = want_on && result == .Done
+    App.store(this, app)
+    refresh(this)
+    let after = App.load(this)
+    if after.on && after.auto_off_minutes > 0 { start_keep_awake_timer(this) }
+}
+
+/// Explains the one-time setup, then runs the bundled grant.sh behind the macOS auth sheet.
+priv fn ask_for_grant() -> bool needs { Kit, std.sys.Process } {
+    let alert = Kit.init(Kit.alloc(Kit.alert_class()))
+    Kit.alert_set_style(alert, 1)
+    Kit.alert_set_message(alert, ns("Enable keeping your Mac awake"))
+    Kit.alert_set_details(alert, ns("$APP_NAME flips a protected macOS setting (pmset disablesleep), so it needs your permission once. macOS will ask you to authenticate (Touch ID or your password). After that the switch works instantly, with no more prompts."))
+    let _ = Kit.alert_add_button(alert, ns("Enable"))
+    let _ = Kit.alert_add_button(alert, ns("Not now"))
+    Kit.activate(shared_app(), true)
+    if Kit.alert_run(alert) != ALERT_FIRST_BUTTON { return false }
+    let .Some(resources) = Kit.resource_path(Kit.main_bundle(Kit.bundle_class())) else { return false }
+    install_grant(Kit.utf8(Kit.user_name()) ?? "", "${Kit.utf8(resources) ?? ""}/grant.sh")
+}
+
+// Auto-off timer
+
+/// `minutes` is 0 for never.
+pub fn auto_off_chosen(this: Obj, minutes: i64) needs { Kit, std.Unsafe } {
+    let app = App.load(this)
+    app.auto_off_minutes = minutes
+    App.store(this, app)
+    app.menu.check_auto_off(minutes)
+    if app.on && minutes > 0 {
+        start_keep_awake_timer(this)
+    } else {
+        cancel_keep_awake_timer(this)
+        render_countdown(this)
+    }
+}
+
+priv fn start_keep_awake_timer(this: Obj) needs { Kit, std.Unsafe } {
+    cancel_keep_awake_timer(this)
+    let seconds = (App.load(this).auto_off_minutes * 60).to_f64()
+    let timer = schedule(this, seconds, Kit.sel(c"keepAwakeEnded:"), false)
+    let ends = Kit.now() + seconds
+    let app = App.load(this)
+    app.keep_awake_timer = .Some(timer)
+    app.keep_awake_ends = ends
+    App.store(this, app)
+    if app.menu_open { start_ticker(this) }
+    render_countdown(this)
+}
+
+priv fn cancel_keep_awake_timer(this: Obj) needs { Kit, std.Unsafe } {
+    let app = App.load(this)
+    let timer = app.keep_awake_timer
+    app.keep_awake_timer = .None
+    App.store(this, app)
+    if timer is .Some(t) { Kit.timer_invalidate(t) }
+    stop_ticker(this)
+}
+
+pub fn keep_awake_ended(this: Obj) needs { Kit, std.Unsafe, std.sys.Process } {
+    let _ = set_sleep_disabled(false)
+    cancel_keep_awake_timer(this)
+    let app = App.load(this)
+    app.auto_off_minutes = 0
+    App.store(this, app)
+    app.menu.check_auto_off(0)
+    show_state(this, read_sleep_disabled())
+    notify("Auto-off timer ended. $APP_NAME turned off.")
+}
+
+priv fn start_ticker(this: Obj) needs { Kit, std.Unsafe } {
+    stop_ticker(this)
+    let ticker = schedule(this, 1.0, Kit.sel(c"countdownTick:"), true)
+    let app = App.load(this)
+    app.ticker = .Some(ticker)
+    App.store(this, app)
+}
+
+priv fn stop_ticker(this: Obj) needs { Kit, std.Unsafe } {
+    let app = App.load(this)
+    let ticker = app.ticker
+    app.ticker = .None
+    App.store(this, app)
+    if ticker is .Some(t) { Kit.timer_invalidate(t) }
+}
+
+pub fn render_countdown(this: Obj) needs { Kit, std.Unsafe } {
+    let app = App.load(this)
+    let text = if app.on && app.keep_awake_timer is .Some(_) {
+        countdown_text(std.f64.round(app.keep_awake_ends - Kit.now()).to_i64())
+    } else {
+        ""
+    }
+    Kit.set_title(app.menu.countdown, ns(text))
+    Kit.set_hidden(app.menu.countdown, text == "")
+}
+
+// Battery floor
+
+pub fn floor_changed(this: Obj, value: f64) needs { Kit, std.Unsafe } {
+    let floor = clamp_floor(std.f64.round(value).to_i64())
+    let app = App.load(this)
+    if floor != app.floor {
+        app.floor = floor
+        App.store(this, app)
+        Kit.defaults_set_int(Kit.defaults(Kit.defaults_class()), floor, ns(FLOOR_KEY))
+    }
+    render_text(app)
+}
+
+// Open at login. Off by default, and only ever launches the app: it cannot turn the switch on.
+
+priv fn opens_at_login() -> bool needs { Kit } {
+    Kit.service_status(Kit.main_app_service(Kit.app_service_class())) == SERVICE_ENABLED
+}
+
+pub fn login_toggled(item: Obj) needs { Kit, std.sys.Process } {
+    let service = Kit.main_app_service(Kit.app_service_class())
+    let error: Option<Obj> = .None
+    let done = if opens_at_login() {
+        Kit.service_unregister(service, mut error)
+    } else {
+        Kit.service_register(service, mut error)
+    }
+    if !done {
+        if error is .Some(e) { Kit.log(ns("%@"), Kit.error_text(e)) }
+        notify("Couldn't update Open at Login.")
+    }
+    Kit.set_state(item, check(opens_at_login()))
+}
+
+// State
+
+/// Shows what the kernel says, then lets the safety nets act on it.
+pub fn refresh(this: Obj) needs { Kit, std.Unsafe, std.sys.Process } {
+    let on = read_sleep_disabled()
+    show_state(this, on)
+    if on { enforce_safety_nets(this) }
+}
+
+priv fn enforce_safety_nets(this: Obj) needs { Kit, std.Unsafe, std.sys.Process } {
+    let app = App.load(this)
+    let battery = read_battery()
+    let low_power = Kit.low_power_mode(Kit.process_info(Kit.process_info_class()))
+    let message = match safety_net(battery, app.floor, low_power, app.forced_on) {
+        .Hold => return
+        .BatteryFloor => "Battery low (${battery.percent}%). $APP_NAME turned off."
+        .LowPowerMode => "Low Power Mode on. $APP_NAME turned off."
+    }
+    let _ = set_sleep_disabled(false)
+    app.forced_on = false
+    App.store(this, app)
+    show_state(this, read_sleep_disabled())
+    notify(message)
+}
+
+/// Puts `on` into the menu bar and the menu.
+pub fn show_state(this: Obj, on: bool) needs { Kit, std.Unsafe, std.sys.Process } {
+    if !on { cancel_keep_awake_timer(this) }
+    let glyph: Glyph = if on { glyph_for(true, read_battery()) } else { .Off }
+    let app = App.load(this)
+    let changed = glyph != app.glyph
+    app.on = on
+    app.glyph = glyph
+    App.store(this, app)
+    if Kit.status_button(app.status_item) is .Some(button) {
+        if changed {
+            Kit.set_image(button, match glyph {
+                .Off => app.off_glyph
+                .On => app.on_glyph
+                .Armed => app.armed_glyph
+            })
+            pulse(button)
+        }
+        Kit.set_tooltip(button, ns(tooltip_text(glyph, app.floor)))
+    }
+    Kit.set_state(app.menu.toggle, check(on))
+    render_text(app)
+    render_countdown(this)
+}
+
+/// Text only, no subprocess: called on every slider tick.
+priv fn render_text(app: App) needs { Kit } {
+    Kit.set_text(app.menu.floor_value, ns("${app.floor}%"))
+    Kit.set_text(app.menu.caption, ns(caption_text(app.glyph, app.floor)))
+}
+
+/// A short fade so a change in the menu bar is noticed. Opacity only: it cannot move the item.
+priv fn pulse(button: Obj) needs { Kit } {
+    Kit.set_wants_layer(button, true)
+    let .Some(layer) = Kit.layer(button) else { return }
+    let fade = Kit.animation(Kit.animation_class(), ns("opacity"))
+    Kit.animation_set_from(fade, Kit.number(Kit.number_class(), 0.3))
+    Kit.animation_set_to(fade, Kit.number(Kit.number_class(), 1.0))
+    Kit.animation_set_duration(fade, 0.34)
+    Kit.animation_set_timing(fade, Kit.timing(Kit.timing_class(), ns("easeOut")))
+    Kit.layer_animate(layer, fade, ns("statePulse"))
+}

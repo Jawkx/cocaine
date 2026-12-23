@@ -1,0 +1,62 @@
+/// Off-screen drawing to PNG files, for the artwork tool. The app itself never links it.
+namespace cocaine
+
+pub extern service Bitmap {
+    fn rgb_space() -> Obj = "CGColorSpaceCreateDeviceRGB"
+    fn context(data: Option<std.ffi.MutPtr<u8>>, width: u64, height: u64, bits: u64, row: u64, space: Obj, info: u32) -> Obj = "CGBitmapContextCreate"
+    fn make_image(context: Obj) -> Obj = "CGBitmapContextCreateImage"
+    @objc_class("NSBitmapImageRep") fn rep_class() -> Obj
+    @objc_class("NSMutableArray") fn array_class() -> Obj
+    @objc_class("NSMutableDictionary") fn dictionary_class() -> Obj
+    @objc_class("NSGradient") fn gradient_class() -> Obj
+    @objc_class("NSShadow") fn shadow_class() -> Obj
+    @objc_class("NSAppearance") fn appearance_class() -> Obj
+    @objc("array") fn array(cls: Obj) -> Obj
+    @objc("addObject:") fn array_add(array: Obj, item: Obj)
+    @objc("dictionary") fn dictionary(cls: Obj) -> Obj
+    @objc("graphicsContextWithCGContext:flipped:") fn graphics(cls: Obj, context: Obj, flipped: bool) -> Obj
+    @objc("setCurrentContext:") fn set_current(cls: Obj, graphics: Option<Obj>)
+    @objc("initWithCGImage:") fn init_rep(rep: Obj, image: Obj) -> Obj
+    @objc("addRepresentation:") fn add_rep(image: Obj, rep: Obj)
+    @objc("representationUsingType:properties:") fn encode(rep: Obj, kind: u64, properties: Obj) -> Obj
+    @objc("writeToFile:atomically:") fn write(data: Obj, path: Obj, atomically: bool) -> bool
+    @objc("initWithColors:") fn init_gradient(gradient: Obj, colors: Obj) -> Obj
+    @objc("drawInBezierPath:angle:") fn fill_gradient(gradient: Obj, path: Obj, angle: f64)
+    @objc("setShadowColor:") fn shadow_set_color(shadow: Obj, color: Obj)
+    @objc("setShadowOffset:") fn shadow_set_offset(shadow: Obj, move offset: objc.CgSize)
+    @objc("setShadowBlurRadius:") fn shadow_set_blur(shadow: Obj, radius: f64)
+    @objc("bezierPathWithRect:") fn rectangle(cls: Obj, move rect: objc.CgRect) -> Obj
+    @objc("bezierPathWithRoundedRect:xRadius:yRadius:")
+    fn rounded_rect(cls: Obj, move rect: objc.CgRect, rx: f64, ry: f64) -> Obj
+    @objc("drawInRect:") fn draw_image(image: Obj, move rect: objc.CgRect)
+    @objc("setAppearance:") fn set_appearance(app: Obj, appearance: Obj)
+    @objc("appearanceNamed:") fn appearance(cls: Obj, name: Obj) -> Obj
+    @objc("delegate") fn delegate(app: Obj) -> Obj
+    @objc("setDelegate:") fn clear_delegate(menu: Obj, delegate: Option<Obj>)
+    fn class_of(object: Obj) -> Obj = "object_getClass"
+    @c_symbol("cocaine_snap_menu") fn snap_menu_fn() -> std.ffi.CFn<fn(Obj, Sel, Obj) -> ()>
+    @objc("userInfo") fn user_info(timer: Obj) -> Obj
+    @objc("popUpMenuPositioningItem:atLocation:inView:")
+    fn pop_up(menu: Obj, item: Option<Obj>, move at: objc.CgPoint, view: Option<Obj>) -> bool
+    @objc("window") fn window(view: Obj) -> Option<Obj>
+    @objc("contentView") fn content(window: Obj) -> Obj
+    @objc("bounds") fn bounds(view: Obj) -> objc.CgRect
+    @objc("bitmapImageRepForCachingDisplayInRect:") fn cache_rep(view: Obj, move rect: objc.CgRect) -> Obj
+    @objc("cacheDisplayInRect:toBitmapImageRep:") fn cache_display(view: Obj, move rect: objc.CgRect, rep: Obj)
+}
+
+/// Writes `rep` as a PNG file; false when the file cannot be written.
+pub fn write_png(rep: Obj, path: str) -> bool needs { Kit, Bitmap } {
+    let png = Bitmap.encode(rep, 4, Bitmap.dictionary(Bitmap.dictionary_class()))
+    Bitmap.write(png, ns(path), true)
+}
+
+/// Runs `draw` on a transparent `width` by `height` pixel canvas and saves it to `path`.
+pub fn draw_png(path: str, width: u64, height: u64, draw: () -> ()) -> bool needs { Kit, Bitmap } {
+    // 1 is kCGImageAlphaPremultipliedLast.
+    let context = Bitmap.context(.None, width, height, 8, 0, Bitmap.rgb_space(), 1)
+    Bitmap.set_current(Kit.graphics_class(), .Some(Bitmap.graphics(Kit.graphics_class(), context, false)))
+    draw()
+    Bitmap.set_current(Kit.graphics_class(), .None)
+    write_png(Bitmap.init_rep(Kit.alloc(Bitmap.rep_class()), Bitmap.make_image(context)), path)
+}
