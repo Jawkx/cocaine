@@ -1,69 +1,96 @@
-<img src="assets/icon.png" width="128" alt="Cocaine icon: a slanted zip baggie of white powder">
+<p align="center">
+  <img src="assets/icon.png" width="160" alt="Cocaine app icon: a slanted baggie of white powder on black">
+</p>
 
-# Cocaine
+<h1 align="center">Cocaine</h1>
 
-Keeps a MacBook awake with the lid closed, on battery, with no external display. One icon in the
-menu bar, written in [Blood](https://blood-lang.org).
+<p align="center">
+  <b>Your MacBook doesn't need sleep.</b><br>
+  Keep it running with the lid closed, on battery, with no external display.
+</p>
 
-It does what [Sleepless](https://github.com/Jawkx/Sleepless) does, with a different icon and no Swift.
+<p align="center">
+  <img src="assets/menu-on-dark.png" width="280" alt="The menu while Cocaine is on, turning off in one hour">
+  &nbsp;&nbsp;
+  <img src="assets/menu-off-light.png" width="280" alt="The menu while Cocaine is off">
+</p>
 
-![Menu-bar glyphs: an empty bag, a full bag, and a full bag with a dot](assets/glyphs.png)
+Closing the lid puts a Mac to sleep, and `caffeinate` can't stop that. Cocaine can. Click the baggie,
+close the lid, and your build, download or agent keeps going.
 
-| Bag | Meaning |
-|---|---|
-| Empty | Off. The Mac sleeps normally. |
-| Full | On. The Mac stays awake. |
-| Full with a dot | On, and running on battery, so the auto-off safety nets are live. |
+## The baggie
 
-Left-click the bag to turn it on or off. Right-click or Control-click it for the menu:
+It lives in your menu bar and shows what your Mac will do.
 
-<img src="assets/menu-on-dark.png" width="280" alt="The menu, switched on">
+| <img src="assets/bag-off.png" width="80" alt="Empty bag"> | <img src="assets/bag-on.png" width="80" alt="Filled bag"> | <img src="assets/bag-battery.png" width="80" alt="Filled bag with a dot"> |
+|:---:|:---:|:---:|
+| **Empty** | **Filled** | **Filled, with a dot** |
+| Sleeps normally | Stays awake | Stays awake, on battery |
 
-- **Turn off automatically:** after 1 or 2 hours, with a countdown.
-- **Battery floor:** turns off at 5–50% on battery (15% by default).
-- **Low Power Mode:** turns off on battery, unless you turned it on yourself.
-- **Open at login:** off by default. Launching never turns it on. Quitting never turns it off.
+**Click** to turn it on or off. **Right-click** (or Control-click) for the menu.
+
+## Features
+
+- **Turns itself off.** After 1 or 2 hours, with a live countdown.
+- **Won't drain you flat.** On battery, it stops at a level you pick, from 5% to 50%.
+- **Respects Low Power Mode.** It steps aside on battery, unless you turned it on yourself.
+- **Opens at login** if you want it to. It never turns itself on.
+- **Stays out of the way.** A native menu, no Dock icon, no background helper, under 1 MB.
 
 ## Install
 
-You need an Apple silicon Mac, the Command Line Tools and Blood 0.0.19:
+You need a Mac with Apple silicon, macOS 15 or later, and Apple's Command Line Tools
+(`xcode-select --install`). There is no download yet, so you build it yourself.
+
+**1. Install [Blood](https://blood-lang.org)**, the language Cocaine is written in:
 
 ```sh
-curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh --version 0.0.19
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+sh install.sh --version 0.0.19
+```
+
+**2. Install Cocaine:**
+
+```sh
+git clone https://github.com/Jawkx/cocaine.git
+cd cocaine
 ./install.sh
 ```
 
-`install.sh` builds the app into `/Applications` and adds a sudo rule for exactly two commands,
-`pmset -a disablesleep 0` and `pmset -a disablesleep 1`. If you only run `./build.sh`, the app offers
-to add the rule the first time you turn it on. `./uninstall.sh` removes everything.
+It asks for your password once, then the baggie appears in your menu bar.
 
-A closed lid with heavy work running gets hot. Don't put the Mac in a bag like that. A reboot always
-restores normal sleep.
+> [!WARNING]
+> A closed Mac under load gets hot. Don't put it in a bag while Cocaine is on.
 
-## How it works
+## FAQ
 
-`pmset disablesleep` sets the kernel's `SleepDisabled` flag, the one setting that stops a closed lid
-from sleeping the Mac. The app flips it with `sudo -n`, then reads it back every minute and after each
-change, so the menu bar shows what the kernel says.
+**Does quitting turn it off?**
+No. Your Mac stays awake, and nothing is left to stop it at low battery. Turn Cocaine off before you
+quit, and don't count on a restart to do it for you.
 
-| File | What is in it |
-|---|---|
-| `main.blood`, `classes.blood` | Entry point, the Objective-C classes and their callbacks |
-| `app.blood` | Behaviour: state, timers, safety nets |
-| `menu.blood`, `baggie.blood` | The menu and the bag drawing |
-| `logic.blood`, `power.blood` | Pure rules, and the `pmset`/`sudo` calls |
-| `appkit.blood` | The AppKit calls the app uses |
-| `render.blood`, `icon.blood`, `preview.blood`, `canvas.blood` | The artwork tool |
+**I deleted the app and my Mac still won't sleep.**
+Run `sudo pmset -a disablesleep 0`.
+
+**Why does it need my password?**
+Lid-close sleep is a protected setting. Your password adds a rule that lets Cocaine run exactly two
+commands without asking again: `pmset -a disablesleep 0` and `pmset -a disablesleep 1`.
+
+**How do I uninstall it?**
+Run `./uninstall.sh`. It restores normal sleep, then removes the app and the rule.
+
+## Development
 
 ```sh
-blood test            # rules and command lines; never runs pmset or sudo
-./build.sh            # build/Cocaine.app
-./build.sh --render   # redraw assets/ first; opens the menu briefly
+blood test            # never touches your sleep settings
+./build.sh            # builds build/Cocaine.app
+./build.sh --render   # redraws assets/ first; opens the menu briefly
 ```
 
-Check single files (`blood check app.blood`), not the whole package: a bare `blood check` also reports
-seven unused functions in Blood's own `objc` package.
+Start with `app.blood` for behaviour, `menu.blood` for the menu, `baggie.blood` for the bag and
+`logic.blood` for the rules. Check files one at a time (`blood check app.blood`): checking the whole
+package also reports seven errors in Blood's own `objc` package.
 
-## License
+## Credits
 
-[MIT](LICENSE). The shell scripts are adapted from Sleepless, © 2026 Adam Boudjemaa.
+Cocaine is a rewrite of [Sleepless](https://github.com/Aboudjem/Sleepless) by Adam Boudjemaa, and its
+shell scripts are adapted from it. [MIT licensed](LICENSE).

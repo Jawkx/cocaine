@@ -61,7 +61,6 @@ Package {
             "array",
             "bezierPath",
             "bezierPathWithOvalInRect:",
-            "bezierPathWithRect:",
             "bezierPathWithRoundedRect:xRadius:yRadius:",
             "bitmapImageRepForCachingDisplayInRect:",
             "bounds",

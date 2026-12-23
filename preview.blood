@@ -20,17 +20,12 @@ priv layer StandIn(on: bool): std.sys.Process {
     fn exit(code: u8) {}
 }
 
-priv fn draw_glyph_row() needs { Cocoa, Bitmap } {
-    // Three states at 8x, then at the menu bar's real size and at twice that.
-    let x: f64 = 16.0
-    Kit.color_set(rgba(255.0, 255.0, 255.0, 1.0))
-    Kit.fill(Bitmap.rectangle(Kit.path_class(), rect(0.0, 0.0, 780.0, 192.0)))
-    for glyph in [Glyph.Off, Glyph.On, Glyph.Armed] {
-        let image = make_glyph(glyph)
-        Bitmap.draw_image(image, rect(x, 16.0, GLYPH_WIDTH * 8.0, GLYPH_HEIGHT * 8.0))
-        Bitmap.draw_image(image, rect(592.0 + x * 0.3, 60.0, GLYPH_WIDTH, GLYPH_HEIGHT))
-        Bitmap.draw_image(image, rect(592.0 + x * 0.3, 96.0, GLYPH_WIDTH * 2.0, GLYPH_HEIGHT * 2.0))
-        x += 192.0
+/// One state of the bag at eight times its size, on a light plate so it shows on any page.
+priv fn write_bag(glyph: Glyph, path: str) -> bool needs { Cocoa, Bitmap } {
+    draw_png(path, 208, 208) { =>
+        Kit.color_set(rgba(246.0, 246.0, 246.0, 1.0))
+        Kit.fill(Bitmap.rounded_rect(Kit.path_class(), rect(0.0, 0.0, 208.0, 208.0), 44.0, 44.0))
+        Bitmap.draw_image(make_glyph(glyph), rect(16.0, 24.0, GLYPH_WIDTH * 8.0, GLYPH_HEIGHT * 8.0))
     }
 }
 
@@ -73,9 +68,11 @@ priv fn snap_menu(delegate: Obj, appearance: str, path: str) needs { Kit, Bitmap
     let _ = Bitmap.pop_up(App.load(delegate).menu.root, .None, objc.CgPoint.new(200.0, 700.0), .None)
 }
 
-/// Every preview, into `dir`; false when the glyphs cannot be written.
+/// Every preview, into `dir`; false when a bag cannot be written.
 pub fn write_previews(dir: str) -> bool needs { Cocoa, Bitmap, std.Unsafe } {
-    let done = draw_png("$dir/glyphs.png", 780, 192, { => draw_glyph_row() })
+    let done = write_bag(.Off, "$dir/bag-off.png")
+    done = write_bag(.On, "$dir/bag-on.png") && done
+    done = write_bag(.Armed, "$dir/bag-battery.png") && done
     let delegate = make_delegate()
     let _ = Kit.add_action(Bitmap.class_of(delegate), Kit.sel(c"snapMenu:"), Bitmap.snap_menu_fn(), c"v@:@")
     Kit.set_delegate(shared_app(), delegate)

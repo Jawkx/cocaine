@@ -5,7 +5,7 @@ set -uo pipefail   # not -e: attempt every step even if one has nothing to do
 APP="/Applications/Cocaine.app"
 SUDOERS_DST="/etc/sudoers.d/cocaine-disablesleep"
 
-# Before removing the grant that allows it. A reboot would reset this too.
+# Before removing the grant that allows it.
 echo "==> Restoring normal sleep"
 sudo -n /usr/bin/pmset -a disablesleep 0 2>/dev/null || sudo /usr/bin/pmset -a disablesleep 0
 

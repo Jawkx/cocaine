@@ -34,7 +34,7 @@ if [ "$RENDER" = "1" ]; then
   "$TMP/render" "$TMP/art"
   iconutil -c icns "$TMP/art/$APP_NAME.iconset" -o "assets/$APP_NAME.icns"
   cp "$TMP/art/$APP_NAME.iconset/icon_512x512.png" assets/icon.png
-  cp "$TMP/art/glyphs.png" assets/
+  cp "$TMP/art/"bag-{off,on,battery}.png assets/
   # A menu is only photographed while it is open, which a stray click or a locked screen prevents.
   for shot in menu-on-dark menu-off-light; do
     cp "$TMP/art/$shot.png" assets/ 2>/dev/null || echo "warning: kept the old assets/$shot.png; the menu closed too early" >&2
